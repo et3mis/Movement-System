@@ -1,0 +1,175 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+
+local ANIMS = {
+	Idle = "rbxassetid://YOUR ID",
+	Walk = "rbxassetid://YOUR ID",
+	Run  = "rbxassetid://YOUR ID",
+	Jump = "rbxassetid://YOUR ID",
+}
+
+local SPEEDS = {
+	Walk = 14,
+	Run  = 24,
+}
+
+local character, humanoid, animator
+local tracks = {}
+local conns = {}
+local runHeld = false
+
+local camera = workspace.CurrentCamera
+local baseFov = 70
+local runFov = 80
+local fovTweenTime = 0.14
+local fovTween
+
+local function tweenFov(target)
+	if not camera then return end
+	if fovTween then fovTween:Cancel() end
+	fovTween = TweenService:Create(camera, TweenInfo.new(fovTweenTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {FieldOfView = target})
+	fovTween:Play()
+end
+
+local function disconnectAll()
+	for _, c in ipairs(conns) do
+		pcall(function() c:Disconnect() end)
+	end
+	table.clear(conns)
+end
+
+local function stopAll(exceptName)
+	for name, tr in pairs(tracks) do
+		if tr and name ~= exceptName then
+			tr:Stop(0.12)
+		end
+	end
+end
+
+local function playOnly(name)
+	local tr = tracks[name]
+	if not tr then return end
+	if tr.IsPlaying then return end
+	stopAll(name)
+	tr:Play(0.12)
+end
+
+local function loadTrack(id)
+	local anim = Instance.new("Animation")
+	anim.AnimationId = id
+	local tr = animator:LoadAnimation(anim)
+	tr.Priority = Enum.AnimationPriority.Movement
+	return tr
+end
+
+local function setSpeed(v)
+	if humanoid and humanoid.WalkSpeed ~= v then
+		humanoid.WalkSpeed = v
+	end
+end
+
+local function isMoving()
+	return humanoid and humanoid.MoveDirection.Magnitude > 0.05
+end
+
+local function inAir(state)
+	return state == Enum.HumanoidStateType.Jumping
+		or state == Enum.HumanoidStateType.Freefall
+		or state == Enum.HumanoidStateType.FallingDown
+end
+
+local function update()
+	if not humanoid or humanoid.Health <= 0 then return end
+
+	local state = humanoid:GetState()
+	if inAir(state) then
+		setSpeed(SPEEDS.Run)
+		playOnly("Jump")
+		tweenFov(baseFov)
+		return
+	end
+
+	if not isMoving() then
+		setSpeed(SPEEDS.Walk)
+		playOnly("Idle")
+		tweenFov(baseFov)
+		return
+	end
+
+	if runHeld then
+		setSpeed(SPEEDS.Run)
+		playOnly("Run")
+		tweenFov(runFov)
+	else
+		setSpeed(SPEEDS.Walk)
+		playOnly("Walk")
+		tweenFov(baseFov)
+	end
+end
+
+local function onCharacterAdded(char)
+	character = char
+	humanoid = char:WaitForChild("Humanoid")
+	animator = humanoid:WaitForChild("Animator")
+
+	camera = workspace.CurrentCamera
+	baseFov = camera and camera.FieldOfView or 70
+
+	disconnectAll()
+
+	for _, tr in pairs(tracks) do
+		pcall(function() tr:Stop(0) end)
+	end
+	table.clear(tracks)
+
+	tracks.Idle = loadTrack(ANIMS.Idle)
+	tracks.Walk = loadTrack(ANIMS.Walk)
+	tracks.Run  = loadTrack(ANIMS.Run)
+	tracks.Jump = loadTrack(ANIMS.Jump)
+
+	tracks.Idle.Looped = true
+	tracks.Walk.Looped = true
+	tracks.Run.Looped  = true
+	tracks.Jump.Looped = false
+
+	humanoid.WalkSpeed = SPEEDS.Walk
+	tweenFov(baseFov)
+
+	conns[#conns+1] = humanoid.StateChanged:Connect(function(_, newState)
+		if inAir(newState) then
+			playOnly("Jump")
+		end
+	end)
+
+	conns[#conns+1] = humanoid.Died:Connect(function()
+		stopAll(nil)
+		tweenFov(baseFov)
+	end)
+
+	update()
+end
+
+UserInputService.InputBegan:Connect(function(input, gp)
+	if gp then return end
+	if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
+		runHeld = true
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input, gp)
+	if gp then return end
+	if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
+		runHeld = false
+	end
+end)
+
+player.CharacterAdded:Connect(onCharacterAdded)
+if player.Character then
+	onCharacterAdded(player.Character)
+end
+
+RunService.RenderStepped:Connect(update)
